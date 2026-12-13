@@ -34,11 +34,34 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎 
+- やったこと：演習の STEP 5 までを終え、ログ（aws logs tail）、ログイン前の API の結果（curl）、cognito.tf の設定（grep）、terraform state list を確かめた。そのうえで、動作・公開範囲・構成・月額試算をまとめた。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
+  - 動作：
+    - STEP 5 のログで、2026-12-13 16:45〜16:46（UTC）に3回のチャットが処理されたことを確かめた
+    - 使ったモデルは us.amazon.nova-lite-v1:0（ログの「Using model」）
+    - トークン数（入力／出力）：1回目 8／41、2回目 62／76、3回目 150／178
+    - 実行時間（Lambda の Duration）：1回目 2,776.96 ms（Init Duration 348.91 ms の起動を含む）、2回目 971.99 ms、3回目 1,439.92 ms
+  - 公開範囲：
+    - 画面の URL（CloudFront）：URL を知っていれば誰でも開ける。ただし、ログインしないとチャットはできない
+    - API：ログインしていない状態で呼ぶと HTTP/2 401（UnauthorizedException）で拒否された。API Gateway の Cognito オーソライザー（aws_api_gateway_authorizer.cognito）が、ログインで得たトークンを確認している
+    - サインアップ：cognito.tf で allow_admin_create_user_only = true になっているため、利用者が自分でアカウントを作ることはできない。使えるのは Terraform で登録したユーザー（aws_cognito_user.allowed[0]）だけ
+    - S3：aws_s3_bucket_public_access_block.website で直接の公開を止めていて、aws_s3_bucket_policy.website と aws_cloudfront_origin_access_control.website によって、CloudFront 経由でしか画面のファイルを読めない
+  - 構成（terraform state list で確認。リソースは36個）：
+    - 画面の配信：aws_cloudfront_distribution.website（配信）、aws_s3_bucket.website（保存先）、aws_s3_object.index_html・aws_s3_object.frontend・aws_s3_object.config_js（画面のファイル）
+    - ログイン（認証）：aws_cognito_user_pool.chatbot、aws_cognito_user_pool_client.chatbot、aws_cognito_user.allowed[0]
+    - API の受付：aws_api_gateway_rest_api.chatbot、aws_api_gateway_resource.chat、aws_api_gateway_method.chat_post、aws_api_gateway_integration.chat_post、aws_api_gateway_authorizer.cognito、aws_api_gateway_stage.prod（OPTIONS と gateway_response は、ブラウザからの呼び出しを許可する CORS の設定）
+    - チャットの処理：aws_lambda_function.chat。aws_lambda_permission.api_gateway で API Gateway からの呼び出しを許可している
+    - LLM の呼び出し：Amazon Bedrock（Nova Lite）。Bedrock 自体は Terraform のリソースではなく、aws_iam_role.chat_lambda と aws_iam_role_policy.chat_lambda_bedrock で Lambda に呼び出しを許可している
+    - ログ：aws_cloudwatch_log_group.chat_lambda（aws_iam_role_policy_attachment.chat_lambda_basic でログの書き込みを許可）
+  - 月額試算：
+    - 前提：100人 × 1日10回 × 20日 = 20,000回／月。1回あたり入力 約73トークン・出力 約98トークン（STEP 5 の3回の平均）。単価は Nova Lite（US East）の入力 $0.06・出力 $0.24（100万トークンあたり）
+    - 推論の月額：20,000 × (73 × 0.06 + 98 × 0.24) / 1,000,000 ≈ 約 $0.56
+    - 会話が長く続き、毎回3回目と同じ量（入力150・出力178）になった場合は約 $1.03
+    - Lambda・API Gateway・CloudFront・S3・CloudWatch Logs の料金は、利用量に応じて別にかかる。無料利用枠を引く前の金額で計算した
+- AI ツールを使った箇所と、自分で確かめた範囲：ログの読み取り方、terraform state list のリソースを役割ごとに分ける作業、月額試算の計算。
+- ログの読み取り方、terraform state list のリソースを役割ごとに分ける作業、月額試算の計算
+- 気づき・疑問：会話を続けると、入力トークンが 8 → 62 → 150 と増えた。チャットは会話の履歴を毎回まとめて送るので、長い会話ほど1回あたりの費用が上がる。月額試算でも、会話の長さの仮定で金額が約2倍変わった
 
 ### 実装 の記録
 
